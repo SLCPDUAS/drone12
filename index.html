@@ -3,7 +3,8 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Drone Check In / Out</title>
+<title>SLCPD Drone Inventory</title>
+
 <style>
 body { font-family: Arial, sans-serif; background:#f4f6f8; margin:0; }
 h1 { background:#0b5ed7; color:white; padding:15px; text-align:center; margin:0; }
@@ -19,6 +20,7 @@ small { display:block; margin-top:4px; }
 .history { font-size:14px; border-top:1px solid #ddd; margin-top:4px; padding-top:4px; }
 </style>
 </head>
+
 <body>
 
 <h1>SLCPD Drone Inventory</h1>
@@ -47,10 +49,12 @@ small { display:block; margin-top:4px; }
 <div id="adminDroneList"></div>
 </div>
 
-<!-- Firebase -->
 <script type="module">
 import { initializeApp } from "https://www.gstatic.com/firebasejs/12.7.0/firebase-app.js";
-import { getFirestore, collection, addDoc, onSnapshot, query, orderBy } from "https://www.gstatic.com/firebasejs/12.7.0/firebase-firestore.js";
+import {
+  getFirestore, collection, addDoc, onSnapshot, query,
+  orderBy, deleteDoc, doc, getDocs, where
+} from "https://www.gstatic.com/firebasejs/12.7.0/firebase-firestore.js";
 
 const firebaseConfig = {
   apiKey: "AIzaSyBz9m51xLV1kj-_G106QZpLLH4RpaoTjq4",
@@ -61,7 +65,6 @@ const firebaseConfig = {
   appId: "1:687510509200:web:ec9f1dd28f65eca2fcea15"
 };
 
-// Initialize Firebase
 const app = initializeApp(firebaseConfig);
 const db = getFirestore(app);
 
@@ -74,13 +77,13 @@ const logCol = collection(db, "log");
 let drones = [];
 let log = [];
 
-// Listen to drones
+// --- LIVE LISTENERS ---
 onSnapshot(dronesCol, snap => {
   drones = snap.docs.map(d => ({ id: d.id, ...d.data() }));
-  
-  // If empty, populate default drones
-  if(drones.length === 0){
-    const defaultDrones = [
+
+  if (drones.length === 0 && !localStorage.getItem("dronesInitialized")) {
+    localStorage.setItem("dronesInitialized", "true");
+    [
       "DJI Mavic PT 30T #1",
       "DJI Mavic 3T #1.2",
       "DJI Mavic 3T #2.1",
@@ -94,74 +97,74 @@ onSnapshot(dronesCol, snap => {
       "DJI Matrice 4T-1",
       "DJI Matrice 4T-2",
       "DJI Matrice 4T-3"
-    ];
-    defaultDrones.forEach(async name => {
-      await addDoc(dronesCol, { name, timestamp: Date.now() });
-    });
+    ].forEach(name => addDoc(dronesCol, { name, timestamp: Date.now() }));
   }
+
   render();
-  if(adminOpen) renderAdmin();
+  if (adminOpen) renderAdmin();
 });
 
-// Listen to log
 onSnapshot(query(logCol, orderBy("timestamp")), snap => {
   log = snap.docs.map(d => d.data());
   render();
-  if(adminOpen) renderAdmin();
+  if (adminOpen) renderAdmin();
 });
 
+// --- HELPERS ---
 function lastStatus(id){
   const entries = log.filter(l => l.droneId === id);
   return entries.length ? entries[entries.length-1] : null;
 }
 
+// --- RENDER USER VIEW ---
 function render(){
-  const droneList = document.getElementById("droneList");
   droneList.innerHTML = "";
   drones.forEach(d => {
     const status = lastStatus(d.id);
     const div = document.createElement("div");
+
     if(status && status.action === "OUT"){
-      div.innerHTML = `<button class="red" onclick="checkIn('${d.id}')">${d.name}<small>Checked out by ${status.name} (IBM ${status.ibm})</small><small>${status.time}</small></button>`;
+      div.innerHTML = `
+        <button class="red" onclick="checkIn('${d.id}')">
+          ${d.name}
+          <small>Checked out by ${status.name} (IBM ${status.ibm})</small>
+          <small>${status.time}</small>
+        </button>`;
     } else {
-      div.innerHTML = `<button class="green" onclick="checkOut('${d.id}')">${d.name}<small>Available</small></button>`;
+      div.innerHTML = `
+        <button class="green" onclick="checkOut('${d.id}')">
+          ${d.name}<small>Available</small>
+        </button>`;
     }
+
     droneList.appendChild(div);
   });
 }
 
-window.checkOut = async function(id){
-  const name = userName.value.trim();
-  const ibm = userIBM.value.trim();
-  if(!name || !ibm) return alert("Name and IBM required");
+// --- ACTIONS ---
+window.checkOut = async id => {
+  if(!userName.value || !userIBM.value) return alert("Name and IBM required");
   await addDoc(logCol,{
-    droneId: id,
-    name,
-    ibm,
-    action: "OUT",
-    time: new Date().toLocaleString(),
-    timestamp: Date.now(),
-    notes: ""
+    droneId:id, name:userName.value, ibm:userIBM.value,
+    action:"OUT", time:new Date().toLocaleString(),
+    timestamp:Date.now(), notes:""
   });
 };
 
-window.checkIn = async function(id){
-  const notesText = notes.value.trim();
-  if(!notesText) return alert("Notes REQUIRED on check-in");
+window.checkIn = async id => {
+  if(!userName.value || !userIBM.value) return alert("Name and IBM required");
+  if(!notes.value.trim()) return alert("Notes REQUIRED on check-in");
+
   await addDoc(logCol,{
-    droneId: id,
-    name: userName.value,
-    ibm: userIBM.value,
-    action: "IN",
-    time: new Date().toLocaleString(),
-    timestamp: Date.now(),
-    notes: notesText
+    droneId:id, name:userName.value, ibm:userIBM.value,
+    action:"IN", time:new Date().toLocaleString(),
+    timestamp:Date.now(), notes:notes.value
   });
   notes.value = "";
 };
 
-window.toggleAdmin = function(){
-  const adminPanel = document.getElementById("adminPanel");
+// --- ADMIN ---
+window.toggleAdmin = () => {
   if(!adminOpen){
     if(prompt("Admin PIN") !== ADMIN_PIN) return alert("Incorrect PIN");
     adminPanel.classList.remove("hidden");
@@ -174,39 +177,67 @@ window.toggleAdmin = function(){
 };
 
 function renderAdmin(){
-  const adminDroneList = document.getElementById("adminDroneList");
   adminDroneList.innerHTML = "";
   drones.forEach(d => {
     const div = document.createElement("div");
-    div.innerHTML = `<strong>${d.name}</strong>`;
+    div.innerHTML = `
+      <strong>${d.name}</strong>
+      <button class="red" onclick="deleteDrone('${d.id}','${d.name.replace(/'/g,"\\'")}')">
+        DELETE DRONE
+      </button>
+    `;
+
     log.filter(l => l.droneId === d.id).reverse().forEach(h => {
       const e = document.createElement("div");
       e.className = "history";
       e.innerHTML = `${h.action} — ${h.name}<br>${h.time}${h.notes ? "<br>Notes: "+h.notes : ""}`;
       div.appendChild(e);
     });
+
     adminDroneList.appendChild(div);
   });
 }
 
-window.addDrone = async function(){
-  if(!newDrone.value.trim()) return;
-  await addDoc(dronesCol, { name: newDrone.value.trim(), timestamp: Date.now() });
+window.deleteDrone = async (id,name) => {
+  if(prompt(`Type DELETE to remove "${name}"`) !== "DELETE") return;
+  if(prompt("Admin PIN") !== ADMIN_PIN) return alert("Incorrect PIN");
+
+  await deleteDoc(doc(db,"drones",id));
+  const snap = await getDocs(query(logCol, where("droneId","==",id)));
+  snap.forEach(d => deleteDoc(d.ref));
+
+  alert("Drone and history deleted");
+};
+
+window.addDrone = async () => {
+  if(newDrone.value.trim())
+    await addDoc(dronesCol,{ name:newDrone.value, timestamp:Date.now() });
   newDrone.value = "";
 };
 
-window.exportCSV = function(){
+window.exportCSV = () => {
   let csv = "Drone,Name,IBM,Action,Time,Notes\n";
   log.forEach(l=>{
-    const d = drones.find(x => x.id===l.droneId);
+    const d = drones.find(x=>x.id===l.droneId);
     csv += `${d?.name},${l.name},${l.ibm},${l.action},${l.time},${l.notes}\n`;
   });
-  const blob = new Blob([csv], { type:"text/csv" });
-  const a = document.createElement("a");
-  a.href = URL.createObjectURL(blob);
-  a.download = "drone_log.csv";
+  const a=document.createElement("a");
+  a.href=URL.createObjectURL(new Blob([csv]));
+  a.download="drone_log.csv";
   a.click();
 };
 </script>
+
 </body>
 </html>
+
+
+
+
+
+
+
+
+
+
+
